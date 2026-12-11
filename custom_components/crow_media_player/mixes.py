@@ -1,7 +1,8 @@
 """Made for You mixes: playlists made by Home Assistant from what the house listens to.
 
-On Repeat, Your Month in Music, Forgotten Favourites, the Daily Mixes, the room mixes, Time of Day, the
-Weekend Mix, Fresh Finds and Artist Spotlight come straight from the listening history (no AI). Discover Weekly
+Most Played, Your Month in Music, Forgotten Favourites, the Daily Mixes, the room mixes, Time of Day, the
+Weekend Mix, Fresh Finds and Artist Spotlight come straight from the listening history (no AI). The Daily Mixes
+and Time of Day mixes are named after their genre, from Deezer (no AI). New for You
 and the mood mixes are chosen by the AI from the house's taste. Every song is checked against Music
 Assistant, so only songs it can play are kept, and the mixes are kept here (Music Assistant can't be given
 new playlists from Home Assistant). They're made again each week on the chosen day, the month mix on the 1st
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later, async_track_time_change
 from homeassistant.util import dt as dt_util
 
@@ -36,13 +38,13 @@ MISS_SECONDS = 14 * 86400
 
 # kind -> title, what it is, colours for its cover, how it's made
 KINDS: dict[str, dict[str, Any]] = {
-    "repeat": {"title": "On Repeat", "about": "The songs the house has played most in the last 30 days.",
+    "repeat": {"title": "Most Played", "about": "The songs the house has played most in the last 30 days.",
                "colors": ["#FF2D55", "#FF9500"], "source": "history"},
     "month": {"title": "Your Month in Music", "about": "Last month's most played songs.",
               "colors": ["#5856D6", "#AF52DE"], "source": "history"},
     "forgotten": {"title": "Forgotten Favourites", "about": "Songs the house loved a while ago, but hasn't played lately.",
                   "colors": ["#FF9F0A", "#FFD60A"], "source": "history"},
-    "discover": {"title": "Discover Weekly", "about": "New-to-you music, chosen by AI from the house's taste.",
+    "discover": {"title": "New for You", "about": "New-to-you music, chosen by AI from the house's taste.",
                  "colors": ["#0A84FF", "#64D2FF"], "source": "ai"},
     "sunday": {"title": "Sunday Morning", "about": "Easy, warm songs for a slow start.", "mood": "a slow, sunny Sunday morning",
                "colors": ["#FFB340", "#FF6482"], "source": "ai"},
@@ -82,7 +84,19 @@ PERIODS = {"morning": ("Morning Mix", "What the house plays in the morning.", ["
            "afternoon": ("Afternoon Mix", "What the house plays in the afternoon.", ["#64D2FF", "#0A84FF"]),
            "evening": ("Evening Mix", "What the house plays in the evening.", ["#5E5CE6", "#BF5AF2"])}
 MAX_ROOMS = 6
+# names the mixes had before: an automation that plays one by its old name still finds it
+OLD_TITLES = {"repeat": ["On Repeat"], "discover": ["Discover Weekly"]}
+UA = {"User-Agent": "CrowMediaPlayer/0.1 (Home Assistant)"}
+# Deezer's genre names, shortened for a mix's name
+GENRE_NAMES = {"Rap/Hip Hop": "Hip-Hop", "R&B": "R&B", "Films/Games": "Soundtrack", "Electro": "Electronic",
+               "Alternative": "Alternative", "Dance": "Dance", "Reggae": "Reggae", "Jazz": "Jazz", "Classical": "Classical",
+               "Kids": "Kids", "Soul & Funk": "Soul & Funk", "Singer & Songwriter": "Singer-Songwriter"}
 SESSION_GAP_MS = 45 * 60_000
+
+
+def _quote(s: str) -> str:
+    from urllib.parse import quote
+    return quote(str(s or ""), safe="")
 
 
 def _period(hour: int) -> str:
@@ -161,6 +175,8 @@ class Mixes:
         self._unsubs.append(async_track_time_change(self.hass, self._daily, hour=5, minute=40, second=0))
         # after a restart: make any that are missing or out of date
         self._unsubs.append(async_call_later(self.hass, 240, self._catch_up))
+        # mixes made before they had names ("Daily Mix 1", "Morning Mix"): named straight away, not tomorrow
+        self._unsubs.append(async_call_later(self.hass, 20, self._name_soon))
 
     def stop(self) -> None:
         for u in self._unsubs:
@@ -181,6 +197,51 @@ class Mixes:
             due.append("month")
         if due:
             self.hass.async_create_task(self.async_make(due, notify=True))
+
+    @callback
+    def _name_soon(self, _now=None) -> None:
+        if self.enabled:
+            self.hass.async_create_task(self._name_old())
+
+    async def _name_old(self) -> None:
+        """Give the Daily Mixes and Time of Day mixes made before mixes had names their genre's name, from the
+        artists in them (the same names they get when they're next made)."""
+        mixes = self.m.house.get("mixes") or {}
+        plain = {t for t, _a, _c in PERIODS.values()}
+        daily = sorted([m for m in mixes.values() if m.get("kind") == "daily" and re.fullmatch(r"Daily Mix( \d+)?", str(m.get("title") or ""))],
+                       key=lambda m: m.get("order", 0))
+        tod = [m for m in mixes.values() if m.get("kind") == "timeofday" and m.get("title") in plain]
+        if not daily and not tod:
+            return
+        def artists(m: dict) -> tuple[list[str], list[int], dict[str, str]]:
+            plays: dict[str, int] = {}
+            names: dict[str, str] = {}
+            for t in m.get("tracks") or []:
+                a = _main_artist(t.get("artist"))
+                k = _norm(a)
+                if k:
+                    names.setdefault(k, a)
+                    plays[k] = plays.get(k, 0) + 1
+            lead = sorted(plays, key=lambda k: -plays[k])[:3]
+            return lead, [plays[k] for k in lead], names
+        # names the other Daily Mixes already have count as used ("More Rock" for a second rock mix)
+        used = {str(m.get("title")).removesuffix(" Mix") for m in mixes.values() if m.get("kind") == "daily" and m not in daily}
+        changed = False
+        for m in daily:
+            lead, plays, names = artists(m)
+            if lead:
+                m["title"] = await self._group_name(lead, plays, names, used, int(m.get("order", 0)) + 1)
+                changed = True
+        for m in tod:
+            lead, plays, names = artists(m)
+            genre = await self._genre_of([(names[k], p) for k, p in zip(lead, plays)])
+            if genre:
+                m["title"] = str(m["title"]).replace(" Mix", " " + genre)
+                changed = True
+        if changed:
+            self.m.save_house()
+            self.m.save_cache()
+            self.m.push({"type": "mixes"})
 
     @callback
     def _catch_up(self, _now=None) -> None:
@@ -309,6 +370,87 @@ class Mixes:
         return {"id": mid, "kind": kind, "title": title, "about": about, "colors": colors,
                 "made": int(time.time() * 1000), "tracks": tracks, **extra}
 
+    # ── names from genres (Deezer, no account, no AI) ───────────────────────
+    async def _dz(self, path: str) -> Any:
+        try:
+            session = async_get_clientsession(self.hass)
+            async with asyncio.timeout(15):
+                async with session.get("https://api.deezer.com" + path, headers=UA) as r:
+                    if r.status != 200:
+                        return None
+                    data = await r.json(content_type=None)
+                    return None if isinstance(data, dict) and data.get("error") else data
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Crow Media Player couldn't reach Deezer (%s): %s", path, err)
+            return None
+
+    async def _artist_genre(self, artist: str) -> str:
+        """An artist's main genre on Deezer, by the genres of their albums ("" when it can't be told); kept for 30 days."""
+        k = _norm(artist)
+        if not k:
+            return ""
+        store = self.m.cache.setdefault("genre", {})
+        hit = store.get(k)
+        if hit and time.time() - hit.get("at", 0) < 30 * 86400:
+            return hit.get("g", "")
+        g = ""
+        found = await self._dz(f"/search/artist?q={_quote(artist)}&limit=5")
+        arts = (found or {}).get("data") or []
+        art = next((a for a in arts if _norm(a.get("name")) == k), arts[0] if arts else None)
+        if art and art.get("id"):
+            albums = ((await self._dz(f"/artist/{art['id']}/albums?limit=12")) or {}).get("data") or []
+            votes: dict[int, int] = {}
+            for al in albums:
+                gid = al.get("genre_id")
+                if isinstance(gid, int) and gid > 0:
+                    votes[gid] = votes.get(gid, 0) + 1
+            if votes:
+                gid = max(votes, key=lambda x: votes[x])
+                if not hasattr(self, "_genre_ids"):
+                    self._genre_ids = {x.get("id"): x.get("name") for x in (((await self._dz("/genre")) or {}).get("data") or [])}
+                name = str(self._genre_ids.get(gid) or "")
+                g = GENRE_NAMES.get(name, name)
+        store[k] = {"g": g, "at": time.time()}
+        if len(store) > 2000:
+            for old in list(store)[: len(store) - 1500]:
+                del store[old]
+        return g
+
+    async def _genre_of(self, artists: list[tuple[str, int]]) -> str:
+        """The genre most of these artists (name, plays) share, weighted by plays ("" when none)."""
+        votes: dict[str, int] = {}
+        for name, n in artists[:5]:
+            g = await self._artist_genre(name)
+            if g:
+                votes[g] = votes.get(g, 0) + n
+        return max(votes, key=lambda x: votes[x]) if votes else ""
+
+    @staticmethod
+    def _top_artists(entries: list[dict]) -> list[tuple[str, int]]:
+        plays: dict[str, int] = {}
+        names: dict[str, str] = {}
+        for e in entries:
+            a = _main_artist(e["data"].get("artist"))
+            k = _norm(a)
+            if k:
+                names.setdefault(k, a)
+                plays[k] = plays.get(k, 0) + 1
+        return [(names[k], n) for k, n in sorted(plays.items(), key=lambda kv: -kv[1])]
+
+    async def _group_name(self, lead: list[str], plays: list[int], names: dict[str, str], used: set[str], n: int) -> str:
+        """A Daily Mix's name: its genre ("Rock Mix", then "More Rock" for a second rock group), else its main artist
+        ("Queen & Friends"), else a number."""
+        genre = await self._genre_of([(names[k], p) for k, p in zip(lead, plays)])
+        if genre:
+            title = f"{genre} Mix" if genre not in used else f"More {genre}"
+            if genre in used and f"More {genre}" in used:
+                title = f"{genre} Mix {n}"
+            used.add(genre if genre not in used else f"More {genre}")
+            return title
+        if lead:
+            return f"{names[lead[0]]} & Friends" if len(lead) > 1 else f"{names[lead[0]]} Mix"
+        return f"Daily Mix {n}"
+
     def _since(self, days: int) -> list[dict]:
         cutoff = int(time.time() * 1000) - days * 86_400_000
         return [e for e in self._entries() if (e.get("ts") or 0) >= cutoff]
@@ -380,12 +522,13 @@ class Mixes:
                 groups[scores.index(max(scores))].append(k)
         ranked = self._rank(entries)
         out: list[dict] = []
+        used: set[str] = set()
         for g in groups:
             members = set(g)
             cands = self._varied([c for c in ranked if _norm(_main_artist(c["artist"])) in members])
             lead = sorted(g, key=lambda k: -plays[k])[:3]
             n = len(out) + 1
-            mix = await self._finish(f"daily{n}", "daily", f"Daily Mix {n}",
+            mix = await self._finish(f"daily{n}", "daily", await self._group_name(lead, [plays[k] for k in lead], names, used, n),
                                      ", ".join(names[k] for k in lead) + (" and more." if len(g) > 3 else "."),
                                      DAILY_COLORS[(n - 1) % 3], cands, entry_id, order=n)
             if mix:
@@ -431,6 +574,10 @@ class Mixes:
             by[_period(self._local(e).hour)].append(e)
         out: list[dict] = []
         for i, (p, (title, about, colors)) in enumerate(PERIODS.items()):
+            # named after what's played then: "Morning Rock" (just "Morning Mix" when the genre can't be told)
+            genre = await self._genre_of(self._top_artists(by[p]))
+            if genre:
+                title = title.replace(" Mix", " " + genre)
             mix = await self._finish("tod_" + p, "timeofday", title, about, colors, self._varied(self._rank(by[p])),
                                      entry_id, order=i, period=p)
             if mix:
@@ -610,15 +757,18 @@ class Mixes:
     # ── for the cards and automations ───────────────────────────────────────
     def view(self) -> dict:
         order = {k: i for i, k in enumerate(DEFAULT_KINDS + [k for k in KINDS if k not in DEFAULT_KINDS])}
-        # On Repeat first, then the Daily Mixes, then the mix for this time of day; the rest in their usual order
+        # Most Played first, then the Daily Mixes, then the mix for this time of day; the rest in their usual order
         order.update({"repeat": -3, "daily": -2, "timeofday": -1})
         now = _period(dt_util.now().hour)
         mixes = sorted(self.m.house["mixes"].values(), key=lambda x: (
             order.get(x.get("kind"), 99), 0 if x.get("period") == now else 1, x.get("order", 0)))
-        # only one Daily Mix: just "Daily Mix" (the numbers are for telling several apart)
+        # only one Daily Mix still named by number (made before they had names): just "Daily Mix"
         daily = [x for x in mixes if x.get("kind") == "daily"]
-        if len(daily) == 1:
+        if len(daily) == 1 and str(daily[0].get("title", "")).startswith("Daily Mix"):
             mixes = [{**x, "title": "Daily Mix"} if x.get("kind") == "daily" else x for x in mixes]
+        # Most Played and New for You made under their old names: shown with the new ones straight away
+        mixes = [{**x, "title": KINDS[x["kind"]]["title"]} if x.get("kind") in OLD_TITLES and x.get("title") in OLD_TITLES[x["kind"]] else x
+                 for x in mixes]
         # mixes made before songs were de-duplicated: shown (and played, below) with each song once
         mixes = [{**x, "tracks": dedupe(x.get("tracks"))} for x in mixes]
         return {"mixes": [m for m in mixes if m.get("kind") in self.kinds()], "making": self.busy, "enabled": self.enabled,
@@ -627,7 +777,8 @@ class Mixes:
     def find(self, name: str) -> dict | None:
         n = _norm(name)
         for mix in self.m.house["mixes"].values():
-            if n in (_norm(mix.get("id")), _norm(mix.get("title")), _norm(KINDS.get(mix.get("kind"), {}).get("title"))):
+            if n in (_norm(mix.get("id")), _norm(mix.get("title")), _norm(KINDS.get(mix.get("kind"), {}).get("title")),
+                     *(_norm(t) for t in OLD_TITLES.get(mix.get("kind"), []))):
                 return mix
         for mix in self.m.house["mixes"].values():
             if n and n in _norm(mix.get("title")):

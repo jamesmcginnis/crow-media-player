@@ -14,6 +14,15 @@
     "step": {
       "init": {
         "title": "Crow Media Player",
+        "description": "Settings for everyone in the house. Every Crow Media Player card uses these, so they aren't in the cards' editors.\n\nFor automations there's an event entity for each speaker (event.crow_media_*speaker*: Started, Paused, Stopped, Song played, Sleep timer ended and Alarm) and one for the household (event.crow_media_household).",
+        "menu_options": {
+          "settings": "Speakers, keys and notifications",
+          "backups": "Backups",
+          "house": "Health and Assist"
+        }
+      },
+      "settings": {
+        "title": "Speakers, keys and notifications",
         "description": "Choices for everyone in the house.",
         "data": {
           "speakers": "Speakers",
@@ -30,18 +39,51 @@
         },
         "data_description": {
           "speakers": "The speakers whose plays count in Listening Recap, each with its own sensors. Leave empty for every media player. Speakers on any Crow Media Player card are always included.",
-          "tmdb_key": "Optional. A TheMovieDB API key or read access token, for film and TV details. Kept in Home Assistant, never sent to phones.",
-          "discogs_token": "Optional. A Discogs personal access token, for better album details.",
+          "tmdb_key": "Optional. A TheMovieDB API key or read access token, for film and TV details (posters, ratings, cast and episodes). Get a free one at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api). Kept in Home Assistant, never sent to phones, and used by every Crow Media Player card, so the cards don't need one of their own.",
+          "discogs_token": "A Discogs personal access token, for album details (the year, genre, label and songs). Discogs only answers searches with one, so without it nothing comes from Discogs. Get one free at [discogs.com/settings/developers](https://www.discogs.com/settings/developers): Generate new token. Kept in Home Assistant, never sent to phones.",
           "notify": "Notification services, such as notify.mobile_app_iphone.",
           "notify_podcasts": "A notification when a podcast someone has pinned has a new episode.",
           "notify_releases": "A notification when an artist the house plays a lot has a new album or single.",
           "mixes": "Playlists made from what the house listens to, in the card's Library under Made for You. They need Music Assistant.",
-          "mix_kinds": "On Repeat, Your Month in Music, Forgotten Favourites, the Daily Mixes, Room mixes, Time of Day, Weekend Mix, Fresh Finds and Artist Spotlight come from the listening history. Discover Weekly and the mood mixes are chosen by AI.",
+          "mix_kinds": "Most Played, Your Month in Music, Forgotten Favourites, the Daily Mixes, Room mixes, Time of Day, Weekend Mix, Fresh Finds and Artist Spotlight come from the listening history. The Daily Mixes and Time of Day mixes are named after their genre. New for You and the mood mixes are chosen by AI.",
           "mix_day": "The day the mixes are made again. Your Month in Music is made on the 1st of each month, and the Daily Mixes and Time of Day mixes every morning.",
-          "mix_agent": "Optional. The conversation agent that chooses Discover Weekly and the mood mixes. Otherwise Home Assistant's AI Task is used.",
+          "mix_agent": "Optional. The conversation agent that chooses New for You and the mood mixes. Otherwise Home Assistant's AI Task is used.",
           "notify_mixes": "A notification when new mixes are ready."
         }
+      },
+      "backups": {
+        "title": "Backups",
+        "description": "Everyone's pins, playlists, settings and listening history, and the household's alarms, sleep timers and Play Time. Kept in {folder}, so they're in Home Assistant's own backups too.\n\nLast backup: {last}. Backups kept now: {count}.",
+        "data": {
+          "backups": "Nightly backups",
+          "backups_keep": "Keep",
+          "action": "Also"
+        },
+        "data_description": {
+          "backups": "Made each night just after midnight.",
+          "backups_keep": "How many backups to keep. The oldest is removed when a new one is made.",
+          "action": "Make a backup now, or restore one. Before a restore, a copy of how things are now is kept, so you can undo it."
+        }
+      },
+      "house": {
+        "title": "Health and Assist",
+        "description": "Home Assistant checks the speakers, Music Assistant, lyrics, artwork, AI Task and the backups every six hours. binary_sensor.crow_media_player_problem turns on when something stops working.\n\n**Last check** ({when}):\n{checks}",
+        "data": {
+          "assist": "Assist phrases",
+          "check_now": "Check now"
+        },
+        "data_description": {
+          "assist": "Quick phrases for Home Assistant's voice assistant, no AI needed: \"Play Kitchen Evenings in the kitchen\", \"What's playing in the living room?\", \"Favourite this song\", \"Turn it up in the kitchen\", \"Pause everywhere\". Pins, playlists and stations are found by name.",
+          "check_now": "Switch on and press Submit to check again and see the result here."
+        }
       }
+    },
+    "abort": {
+      "not_loaded": "Crow Media Player isn't running. Restart Home Assistant and try again.",
+      "backed_up": "Backed up.",
+      "backup_failed": "The backup couldn't be made: {error}",
+      "restored": "Restored. Everyone's cards update in a moment.",
+      "restore_failed": "That backup couldn't be restored: {error}"
     }
   },
   "entity": {
@@ -119,6 +161,37 @@
       },
       "resume_available": {
         "name": "Something to resume"
+      },
+      "problem": {
+        "name": "Problem"
+      }
+    },
+    "event": {
+      "speaker_event": {
+        "name": "Events",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "started": "Started",
+              "paused": "Paused",
+              "stopped": "Stopped",
+              "song_played": "Song played",
+              "sleep_timer_ended": "Sleep timer ended",
+              "alarm": "Alarm"
+            }
+          }
+        }
+      },
+      "household_event": {
+        "name": "Events",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "favourite_added": "Favourite added",
+              "backup_made": "Backup made"
+            }
+          }
+        }
       }
     }
   },
@@ -283,7 +356,7 @@
         },
         "name": {
           "name": "Mix",
-          "description": "The mix's name, like On Repeat or Discover Weekly."
+          "description": "The mix's name, like Most Played or New for You."
         },
         "shuffle": {
           "name": "Shuffle",
@@ -329,17 +402,17 @@
   "selector": {
     "mix_kinds": {
       "options": {
-        "repeat": "On Repeat",
+        "repeat": "Most Played",
         "month": "Your Month in Music",
         "forgotten": "Forgotten Favourites",
-        "discover": "Discover Weekly",
+        "discover": "New for You",
         "sunday": "Sunday Morning",
         "focus": "Focus",
         "dinner": "Dinner Party",
         "workout": "Workout",
         "evening": "Chill Evening",
         "drive": "Road Trip",
-        "daily": "Daily Mixes 1-3",
+        "daily": "Daily Mixes (named by genre)",
         "rooms": "Room mixes",
         "timeofday": "Time of Day (morning, afternoon, evening)",
         "weekend": "Weekend Mix",
@@ -356,6 +429,14 @@
         "fri": "Friday",
         "sat": "Saturday",
         "sun": "Sunday"
+      }
+    },
+    "backups_keep": {
+      "options": {
+        "3": "3 backups",
+        "7": "7 backups",
+        "14": "14 backups",
+        "30": "30 backups"
       }
     }
   }

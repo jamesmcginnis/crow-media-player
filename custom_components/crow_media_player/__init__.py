@@ -32,7 +32,7 @@ from .screentime import ScreenTime
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SLEEP_SCHEMA = vol.Schema({vol.Required("entity_id"): cv.entity_id, vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=1440)),
@@ -128,6 +128,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await m.screen.async_start()
     _register_services(hass)
     _remove_retired_entities(hass, entry)
+    m.house.setdefault("settings", {})
+    # the Crow projects: this one on every Crow card's Home button (crow_projects.py), and the Crow cards' shared
+    # code, served once at /crow_shared (crow_shared.py)
+    from . import crow_projects, crow_shared
+    crow_projects.register(hass, "media", DOMAIN, "custom:crow-media-player-card", name="Media", colour="#FF2D55",
+                           icon='<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+                           apps=_crow_apps)
+    await crow_shared.async_offer(hass, DOMAIN)
+    # Assist phrases, the nightly backup and Health & Support's checks
+    from . import assist, backup, health
+    stops = [backup.start(m), health.start(m)]
+    undo_assist = assist.register_sentences(hass)
+    if undo_assist:
+        stops.append(undo_assist)
+    m.stops = stops
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     return True
@@ -158,6 +173,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     m: CrowMedia | None = hass.data.pop(DOMAIN, None)
     if m:
+        for stop in getattr(m, "stops", []) or []:
+            try:
+                stop()
+            except Exception:  # noqa: BLE001
+                pass
         m.discover.stop()
         m.mixes.stop()
         if getattr(m, "screen", None):
@@ -167,6 +187,25 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "play_mood", "forget_history", "check_new", "play_mix", "make_mixes", "pause_everywhere", "resume"):
         hass.services.async_remove(DOMAIN, svc)
     return ok
+
+
+def _crow_apps(hass: HomeAssistant, user, card) -> list[dict]:
+    """The media player's entry on the Crow Apps sheet: Media, which opens Rooms on Speakers (?crow_app=rooms)."""
+    return [
+        # one entry, Media: the Rooms page, opened on Speakers
+        {"id": "rooms", "name": "Media", "colour": "#30D158", "icon": '<rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="15" r="3"/><circle cx="12" cy="7" r="1"/>'},
+    ]
+
+
+PANEL_URL = "crow-media"
+
+
+async def async_panel_sync(hass: HomeAssistant) -> None:
+    """Crow Media in Home Assistant's sidebar was taken out: a page added by an earlier version is taken away."""
+    from homeassistant.components import frontend  # noqa: PLC0415
+    if hass.data.get(f"{DOMAIN}_panel"):
+        frontend.async_remove_panel(hass, PANEL_URL)
+        hass.data[f"{DOMAIN}_panel"] = False
 
 
 def _m(hass: HomeAssistant) -> CrowMedia:

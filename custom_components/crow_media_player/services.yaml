@@ -156,7 +156,7 @@ play_mix:
           integration: music_assistant
     name:
       required: true
-      example: "Discover Weekly"
+      example: "New for You"
       selector:
         text:
     shuffle:

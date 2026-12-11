@@ -8,14 +8,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
 from .const import DOMAIN
 from .entity import HouseEntity, SpeakerEntity, setup_speakers
+from .health import SIGNAL_HEALTH
 from .manager import CrowMedia
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     m: CrowMedia = hass.data[DOMAIN]
-    add([MusicPlayingSensor(m)])
+    add([MusicPlayingSensor(m), ProblemSensor(m)])
     setup_speakers(hass, entry, add, lambda m, eid: [RadioModeSensor(m, eid), ResumeSensor(m, eid)])
 
 
@@ -80,3 +84,31 @@ class ResumeSensor(SpeakerEntity, BinarySensorEntity):
                 "position": round(pos) if r.get("kind") != "radio" else None, "duration": round(dur) or None,
                 "percent": round(pos / dur * 100) if dur and r.get("kind") != "radio" else None,
                 "stopped_at": dt_util.utc_from_timestamp((r.get("ts") or 0) / 1000).isoformat() if r.get("ts") else None}
+
+
+class ProblemSensor(HouseEntity, BinarySensorEntity):
+    """On when Health & Support finds something Crow Media Player relies on that's stopped working."""
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, m: CrowMedia) -> None:
+        super().__init__(m, "problem")
+        self._attr_suggested_object_id = "crow_media_player_problem"
+
+    @property
+    def _h(self) -> dict:
+        return getattr(self.m, "health", None) or {}
+
+    @property
+    def is_on(self) -> bool | None:
+        return bool(self._h.get("problem")) if self._h else None
+
+    @property
+    def extra_state_attributes(self):
+        h = self._h
+        return {"checked": h.get("checked"),
+                "problems": [c["name"] + ": " + c["detail"] for c in h.get("checks") or [] if c["level"] == "error"],
+                "warnings": [c["name"] + ": " + c["detail"] for c in h.get("checks") or [] if c["level"] == "warning"]}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_HEALTH, self.async_write_ha_state))

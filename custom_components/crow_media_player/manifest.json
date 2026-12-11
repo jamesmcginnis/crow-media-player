@@ -4,6 +4,7 @@
   "after_dependencies": [
     "ai_task",
     "conversation",
+    "event",
     "lovelace",
     "media_player",
     "mobile_app",
@@ -17,6 +18,7 @@
   "dependencies": [
     "frontend",
     "http",
+    "panel_custom",
     "websocket_api"
   ],
   "documentation": "https://github.com/jamesmcginnis/crow-media-player",
@@ -24,5 +26,5 @@
   "issue_tracker": "https://github.com/jamesmcginnis/crow-media-player/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.2"
+  "version": "0.1.3"
 }
