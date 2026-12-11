@@ -8,13 +8,15 @@ An iPhone-style media player card for Home Assistant, with the integration that 
 
 **One download installs both.** The card is bundled inside the integration and loaded into your dashboards automatically.
 
+**Now an app.** New cards look and work like an iPhone app: Now Playing, a bar along the bottom (Library, Rooms, Search and more), the ⋯ menu, Full Screen, and a page of its own in Home Assistant's sidebar if you like. Cards set up before keep the Classic players until you choose App in the editor.
+
 ## What the integration adds
 
 - **Everyone's data in Home Assistant**: pins, starred stations, saved queues, lyrics and AI answers are kept for each person and follow them between devices
 - **Listening Recaps that never miss a song**: Home Assistant records what plays, so music from the Music Assistant app, a voice assistant or an automation counts, even with every screen off
 - **Sleep timer**: turns the volume down gently and pauses, with the dashboard closed and the phone locked
 - **Wake-up alarms**: start quietly and get louder over a minute, on the days you choose
-- **Made for You mixes**: made each week from what the house plays: On Repeat, Your Month in Music, Forgotten Favourites, Discover Weekly and mood mixes such as Sunday Morning, Focus, Dinner Party, Workout, Chill Evening and Road Trip
+- **Made for You mixes**: made each week from what the house plays: Most Played, Your Month in Music, Forgotten Favourites, New for You, Daily Mixes named by genre (such as Rock Mix) and mood mixes such as Sunday Morning, Focus, Dinner Party, Workout, Chill Evening and Road Trip
 - **Resume**: carry on where a speaker stopped, at the same volume, after a pause, switching off or a power cut
 - **Outside services through Home Assistant**: artwork, charts, podcasts, lyrics, films and TV are fetched and cached by your server, with your TheMovieDB key and Discogs token kept there
 - **AI through Home Assistant**: answers that can be reused are shared by the house for a week
@@ -80,6 +82,6 @@ An iPhone-style media player card for Home Assistant, with the integration that 
 3. Optionally choose **Configure** for speakers, keys and notifications
 4. Refresh your browser or app, then add the **Crow Media Player** card to a dashboard
 
-Music Assistant is optional, but needed for the library, queue, mixes and Play a Mood. AI features need a conversation agent such as Google Gemini, chosen in the card's editor.
+Music Assistant is optional, but needed for the library, queue, mixes and Play a Mood. AI features need an AI service set up in Home Assistant (an AI Task or a conversation agent), chosen in the card's editor.
 
 Full documentation, and where to report problems: [github.com/jamesmcginnis/crow-media-player](https://github.com/jamesmcginnis/crow-media-player)
